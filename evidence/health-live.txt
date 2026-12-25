@@ -1,0 +1,16 @@
+$ curl -i -H "x-correlation-id: exam-FA23-BCS-113" https://awt-labfinal.vercel.app/api/health
+HTTP/1.1 200 OK
+Age: 0
+Cache-Control: no-store
+Content-Type: application/json
+Date: Fri, 25 Dec 2026 10:58:21 GMT
+Server: Vercel
+Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
+Vary: rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch
+X-Correlation-Id: exam-FA23-BCS-113
+X-Matched-Path: /api/health
+X-Vercel-Cache: MISS
+X-Vercel-Id: bom1::iad1::z77bn-1798196300476-0aafb69f5134
+Transfer-Encoding: chunked
+
+{"status":"healthy","uptime":13.861368082,"timestamp":"2026-12-25T10:58:21.207Z","dependencies":{"api":"up"}}

@@ -6,8 +6,9 @@ CSC337 Advanced Web Technologies, Lab Final Term Exam
 
 A Next.js frontend for the Campus Resource Booking Service. My variant is 3 mod 4 = **3**: the resource is a **clinic slot**, the booking is an **appointment**, and the API answers 409 when the **slot is already taken**.
 
-- Live site: _add the Vercel URL here_
-- Live health check: _add the Vercel URL here_ + `/api/health`
+- Live site: https://awt-labfinal.vercel.app
+- Live health check: https://awt-labfinal.vercel.app/api/health
+- Live API: https://awt-labfinal-api.vercel.app/api/v1/resources
 
 ## Run it
 
@@ -41,7 +42,7 @@ Playwright builds the site and starts its own API and website on ports 4100 and 
 | Q2a TanStack Query, optimistic update, 409 | [useCreateAppointment.ts](src/hooks/useCreateAppointment.ts), [AppointmentList.tsx](src/components/AppointmentList.tsx), [BookingForm.tsx](src/components/BookingForm.tsx) |
 | Q2b NextAuth, middleware, server role check | [auth.ts](src/lib/auth.ts), [middleware.ts](src/middleware.ts), [staff/page.tsx](src/app/staff/page.tsx), [staff route](src/app/api/staff/bookings/%5Bid%5D/route.ts) |
 | Q3 Tests | [tests/unit](tests/unit), [tests/e2e](tests/e2e), [evidence/tests.png](evidence/tests.png) |
-| Q4 Health check | [health/route.ts](src/app/api/health/route.ts), [evidence/health-down.txt](evidence/health-down.txt) |
+| Q4 Health check | [health/route.ts](src/app/api/health/route.ts), [evidence/health-live.txt](evidence/health-live.txt) (200), [evidence/health-down.txt](evidence/health-down.txt) (503) |
 | Q4 Logging with correlation id | [middleware.ts](src/middleware.ts), [route.ts](src/lib/route.ts), [evidence/logs.txt](evidence/logs.txt) |
 | Screenshots | [evidence/screenshots](evidence/screenshots) |
 
@@ -67,7 +68,7 @@ Other changes to the midterm code:
 
 The original midterm tests still pass ([midterm.test.js](booking-api/test/midterm.test.js)).
 
-Locally the data is saved in `booking-api/clinic.db`. Delete that file to start again with fresh slots. On Vercel only a temporary folder can be written, so bookings reset when the instance stops, and two instances would not share them. A real clinic would use a hosted database. Socket.IO also runs only locally.
+Locally the data is saved in `booking-api/clinic.db`. Delete that file to start again with fresh slots. **Known limit of the live site:** on Vercel only a temporary folder can be written, and each running copy of the API has its own SQLite file. A new booking can therefore be missing after a refresh, when another copy answers. This does not happen locally. The fix is a hosted database that all copies share. Socket.IO also runs only locally.
 
 ## Deploy to Vercel
 
@@ -76,4 +77,6 @@ Both parts come from this one repository, as two Vercel projects. Deploy the API
 | Project | Root directory | Environment variables |
 | --- | --- | --- |
 | API | `booking-api` | `JWT_SECRET` |
-| Website | repository root | `API_BASE_URL` (URL of the API project), `NEXTAUTH_SECRET`, `NEXTAUTH_URL` (URL of the website) |
+| Website | repository root | `API_BASE_URL` (URL of the API project), `NEXTAUTH_SECRET` |
+
+`NEXTAUTH_URL` is only needed locally. On Vercel, NextAuth takes the address from the request.
