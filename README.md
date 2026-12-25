@@ -12,7 +12,7 @@ A Next.js frontend for the Campus Resource Booking Service. My variant is 3 mod 
 
 ## Run it
 
-You need Node.js 22.13 or newer, because the API uses the SQLite built into Node.
+You need Node.js 20.9 or newer.
 
 ```bash
 npm install
@@ -62,13 +62,18 @@ Playwright builds the site and starts its own API and website on ports 4100 and 
 Other changes to the midterm code:
 
 - The booking rules moved to [bookings.js](booking-api/src/bookings.js), so the old and new routes share them. "Slot already taken" is still enforced by the unique index in the database.
+- The database calls are asynchronous now, because the database can be on another server.
 - The seed data has more slots and the two test users from the paper.
 - Every request is logged with its correlation id.
 - The old HTML page is gone, because this Next.js site replaces it.
 
 The original midterm tests still pass ([midterm.test.js](booking-api/test/midterm.test.js)).
 
-Locally the data is saved in `booking-api/clinic.db`. Delete that file to start again with fresh slots. **Known limit of the live site:** on Vercel only a temporary folder can be written, and each running copy of the API has its own SQLite file. A new booking can therefore be missing after a refresh, when another copy answers. This does not happen locally. The fix is a hosted database that all copies share. Socket.IO also runs only locally.
+**Database.** Locally the data is saved in `booking-api/clinic.db`; delete that file to start again. On Vercel the API uses [Turso](https://turso.tech), a hosted SQLite database. My first deployment used an SQLite file there too, but Vercel runs several copies of the API and each had its own file, so a booking could be missing after a refresh. With one shared database, every copy sees the same bookings, and the unique index still allows only one appointment per slot.
+
+**Slots.** The API adds slots for the next four working days by itself, so the list never runs out. To see the 409 message, book a slot and then book the same one again: it is listed under "Taken when last checked".
+
+Socket.IO from the midterm runs only locally, because Vercel functions do not keep connections open.
 
 ## Deploy to Vercel
 
@@ -76,7 +81,7 @@ Both parts come from this one repository, as two Vercel projects. Deploy the API
 
 | Project | Root directory | Environment variables |
 | --- | --- | --- |
-| API | `booking-api` | `JWT_SECRET` |
+| API | `booking-api` | `JWT_SECRET`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` (the last two are added by the Turso integration) |
 | Website | repository root | `API_BASE_URL` (URL of the API project), `NEXTAUTH_SECRET` |
 
 `NEXTAUTH_URL` is only needed locally. On Vercel, NextAuth takes the address from the request.

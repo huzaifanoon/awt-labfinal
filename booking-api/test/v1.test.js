@@ -77,3 +77,9 @@ test('the correlation id is sent back', async () => {
   const res = await fetch(`${base}/api/health`, { headers: { 'x-correlation-id': 'exam-FA23-BCS-113' } });
   assert.equal(res.headers.get('x-correlation-id'), 'exam-FA23-BCS-113');
 });
+
+test('two bookings for one slot at the same moment: one 201 and one 409', async () => {
+  const body = { resourceId: '12', reason: 'Skin rash on my arm' };
+  const results = await Promise.all([1, 2, 3].map(() => call('POST', '/bookings', student, body)));
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 409, 409]);
+});

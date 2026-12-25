@@ -6,19 +6,19 @@ const { authenticate, authorize } = require('../auth');
 const router = express.Router();
 router.use(authenticate, authorize('admin'));
 
-router.get('/', (req, res) => {
-  const rows = db.prepare('SELECT * FROM users ORDER BY id').all().map(toUser);
+router.get('/', async (req, res) => {
+  const rows = (await db.all('SELECT * FROM users ORDER BY id')).map(toUser);
   res.json({ data: rows, count: rows.length });
 });
 
-router.patch('/:id/role', (req, res) => {
+router.patch('/:id/role', async (req, res) => {
   const { role } = req.body || {};
   if (!['student', 'staff', 'admin'].includes(role)) {
     return res.status(400).json({ error: 'role must be student, staff or admin' });
   }
-  const info = db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, req.params.id);
+  const info = await db.run('UPDATE users SET role = ? WHERE id = ?', role, req.params.id);
   if (info.changes === 0) return res.status(404).json({ error: 'User not found' });
-  res.json(toUser(db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id)));
+  res.json(toUser(await db.get('SELECT * FROM users WHERE id = ?', req.params.id)));
 });
 
 module.exports = router;

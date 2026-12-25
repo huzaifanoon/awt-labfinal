@@ -1,6 +1,7 @@
-// Database layer: SQLite (built into Node 22.5+, no install needed).
+// Database layer: SQLite through libSQL.
+//   locally  -> the file clinic.db (or DB_FILE)
+//   Vercel   -> Turso, one hosted database that every running copy of the API shares
 // Tables: users, clinic_slots (resource A), appointments (resource B).
-const { DatabaseSync } = require('node:sqlite');
 const bcrypt = require('bcryptjs');
 
 // Appointment status flow. Forward only. Cancel is allowed before "completed".
@@ -13,12 +14,31 @@ const NEXT_STATUS = {
   cancelled: [],
 };
 
-// On Vercel only /tmp can be written, and it is emptied when the instance stops.
-const db = new DatabaseSync(process.env.DB_FILE || (process.env.VERCEL ? '/tmp/clinic.db' : 'clinic.db'));
+function connect() {
+  const { DB_FILE, TURSO_DATABASE_URL, TURSO_AUTH_TOKEN, VERCEL } = process.env;
+  if (!DB_FILE && TURSO_DATABASE_URL) {
+    const { createClient } = require('@libsql/client/web');
+    return createClient({ url: TURSO_DATABASE_URL, authToken: TURSO_AUTH_TOKEN });
+  }
+  if (VERCEL && !DB_FILE) throw new Error('TURSO_DATABASE_URL must be set on Vercel');
+  const { createClient } = require('@libsql/client');
+  const file = DB_FILE || 'clinic.db';
+  return createClient({ url: file === ':memory:' ? file : `file:${file}` });
+}
 
-db.exec(`
-  PRAGMA foreign_keys = ON;
+const client = connect();
 
+// Small helpers, so the routes read like the midterm version.
+const db = {
+  all: async (sql, ...args) => (await client.execute({ sql, args })).rows,
+  get: async (sql, ...args) => (await client.execute({ sql, args })).rows[0],
+  run: async (sql, ...args) => {
+    const result = await client.execute({ sql, args });
+    return { changes: result.rowsAffected, lastInsertRowid: Number(result.lastInsertRowid) };
+  },
+};
+
+const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     name          TEXT NOT NULL,
@@ -59,7 +79,10 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_appointments_student ON appointments(student_id);
   CREATE INDEX IF NOT EXISTS idx_slots_start ON clinic_slots(start_time);
-`);
+
+  -- A doctor cannot have two slots that start at the same time.
+  CREATE UNIQUE INDEX IF NOT EXISTS one_slot_per_doctor_and_time ON clinic_slots(doctor_name, start_time);
+`;
 
 // ---------- row -> JSON helpers (snake_case in DB, camelCase in API) ----------
 function toUser(r) {
@@ -110,60 +133,95 @@ const APPOINTMENT_SELECT = `
 
 const now = () => new Date().toISOString();
 
-// ---------- seed demo data (only when the database is empty) ----------
-function seed() {
-  const count = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
-  if (count > 0) return;
+// ---------- demo data ----------
+const STAFF_ID = 2;
+const FATIMA_ID = 4;
 
-  const addUser = db.prepare('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)');
-  const hash = (p) => bcrypt.hashSync(p, 10);
-  addUser.run('Admin', 'admin@cui.edu.pk', hash('admin123'), 'admin');
-  const staffId = Number(addUser.run('Clinic Staff', 'staff@cui.edu.pk', hash('staff123'), 'staff').lastInsertRowid);
-  addUser.run('Hamza', 'hamza@cui.edu.pk', hash('student123'), 'student');
-  const fatimaId = Number(addUser.run('Fatima', 'fatima@cui.edu.pk', hash('student123'), 'student').lastInsertRowid);
-  // Test users from the lab final paper
-  addUser.run('Student One', 'student1@cui.edu.pk', hash('pass1234'), 'student');
-  addUser.run('Staff One', 'staff1@cui.edu.pk', hash('pass1234'), 'staff');
+const DOCTORS = [
+  ['Dr. Ayesha Khan', 'General - Room G-04'],
+  ['Dr. Bilal Ahmed', 'Dental - Room G-11'],
+  ['Dr. Sana Malik', 'Eye - Room F-02'],
+  ['Hamid Iqbal', 'Physiotherapy - Room F-07'],
+  ['Mahnoor Siddiqui', 'Counselling - Room S-03'],
+  ['Dr. Usman Farooq', 'Skin - Room S-09'],
+];
+const START_MINUTES = [9 * 60, 10 * 60 + 30, 12 * 60, 14 * 60 + 30]; // after midnight in Pakistan
+const DAYS_AHEAD = 4;
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const PKT = 5 * 60 * MINUTE; // UTC+5, whatever time zone the server uses
 
-  const addSlot = db.prepare(
-    'INSERT INTO clinic_slots (doctor_name, clinic, start_time, end_time, created_by) VALUES (?, ?, ?, ?, ?)'
-  );
-  const doctors = [
-    ['Dr. Ayesha Khan', 'General - Room G-04'],
-    ['Dr. Bilal Ahmed', 'Dental - Room G-11'],
-    ['Dr. Sana Malik', 'Eye - Room F-02'],
-    ['Hamid Iqbal', 'Physiotherapy - Room F-07'],
-    ['Mahnoor Siddiqui', 'Counselling - Room S-03'],
-    ['Dr. Usman Farooq', 'Skin - Room S-09'],
-  ];
-  const times = [9 * 60, 10 * 60 + 30, 12 * 60, 14 * 60 + 30]; // minutes after midnight in Pakistan
-  nextWorkingDays(times.length).forEach((midnight, d) => {
-    doctors.forEach(([doctor, clinic], i) => {
-      const start = midnight + times[(i + d) % times.length] * 60_000;
-      addSlot.run(doctor, clinic, new Date(start).toISOString(), new Date(start + 20 * 60_000).toISOString(), staffId);
+// One slot per doctor for each of the next working days. Slots that already exist are left alone.
+async function addUpcomingSlots() {
+  const statements = [];
+  let day = Math.floor((Date.now() + PKT) / DAY); // today in Pakistan, as a day number
+  for (let added = 0; added < DAYS_AHEAD; ) {
+    day += 1;
+    const weekday = new Date(day * DAY).getUTCDay();
+    if (weekday === 0 || weekday === 6) continue;
+    added += 1;
+    DOCTORS.forEach(([doctor, clinic], i) => {
+      const start = day * DAY - PKT + START_MINUTES[(i + day) % START_MINUTES.length] * MINUTE;
+      statements.push({
+        sql: 'INSERT OR IGNORE INTO clinic_slots (doctor_name, clinic, start_time, end_time, created_by) VALUES (?, ?, ?, ?, ?)',
+        args: [doctor, clinic, new Date(start).toISOString(), new Date(start + 20 * MINUTE).toISOString(), STAFF_ID],
+      });
     });
-  });
+  }
+  await client.batch(statements, 'write');
+}
+
+// Fixed ids and OR IGNORE: two copies of the API may start on an empty database at the same moment.
+async function seed() {
+  const { n } = await db.get('SELECT COUNT(*) AS n FROM users');
+  if (n > 0) return addUpcomingSlots();
+
+  const users = [
+    ['Admin', 'admin@cui.edu.pk', 'admin123', 'admin'],
+    ['Clinic Staff', 'staff@cui.edu.pk', 'staff123', 'staff'],
+    ['Hamza', 'hamza@cui.edu.pk', 'student123', 'student'],
+    ['Fatima', 'fatima@cui.edu.pk', 'student123', 'student'],
+    // Test users from the lab final paper
+    ['Student One', 'student1@cui.edu.pk', 'pass1234', 'student'],
+    ['Staff One', 'staff1@cui.edu.pk', 'pass1234', 'staff'],
+  ];
+  await client.batch(
+    users.map(([name, email, password, role], i) => ({
+      sql: 'INSERT OR IGNORE INTO users (id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?)',
+      args: [i + 1, name, email, bcrypt.hashSync(password, 10), role],
+    })),
+    'write'
+  );
+  await addUpcomingSlots();
 
   // Some slots start out taken, so the 409 rule can be seen straight away.
-  const addAppointment = db.prepare('INSERT INTO appointments (slot_id, student_id, reason, status) VALUES (?, ?, ?, ?)');
-  addAppointment.run(2, fatimaId, 'Tooth pain on the left side since Monday', 'pending');
-  addAppointment.run(5, fatimaId, 'Trouble sleeping before exams', 'confirmed');
-  addAppointment.run(10, fatimaId, 'Knee pain after a football match', 'pending');
+  const appointments = [
+    [2, 'Tooth pain on the left side since Monday', 'pending'],
+    [5, 'Trouble sleeping before exams', 'confirmed'],
+    [10, 'Knee pain after a football match', 'pending'],
+  ];
+  await client.batch(
+    appointments.map(([slotId, reason, status], i) => ({
+      sql: 'INSERT OR IGNORE INTO appointments (id, slot_id, student_id, reason, status) VALUES (?, ?, ?, ?, ?)',
+      args: [i + 1, slotId, FATIMA_ID, reason, status],
+    })),
+    'write'
+  );
 }
 
-// The next working days as midnight in Pakistan (UTC+5), whatever time zone the server uses.
-function nextWorkingDays(count) {
-  const DAY = 24 * 60 * 60_000;
-  const PKT = 5 * 60 * 60_000;
-  const days = [];
-  let day = Math.floor((Date.now() + PKT) / DAY) * DAY;
-  while (days.length < count) {
-    day += DAY;
-    const weekday = new Date(day).getUTCDay();
-    if (weekday !== 0 && weekday !== 6) days.push(day - PKT);
+// Prepares the database before the first request, and adds new slots once an hour.
+let prepared = null;
+let preparedAt = 0;
+function ready() {
+  if (!prepared || Date.now() - preparedAt > 60 * MINUTE) {
+    const first = !prepared;
+    preparedAt = Date.now();
+    prepared = (first ? client.executeMultiple(SCHEMA) : Promise.resolve()).then(seed).catch((err) => {
+      prepared = null; // try again on the next request
+      throw err;
+    });
   }
-  return days;
+  return prepared;
 }
-seed();
 
-module.exports = { db, NEXT_STATUS, SLOT_SELECT, APPOINTMENT_SELECT, toUser, toSlot, toAppointment, now };
+module.exports = { db, ready, NEXT_STATUS, SLOT_SELECT, APPOINTMENT_SELECT, toUser, toSlot, toAppointment, now };

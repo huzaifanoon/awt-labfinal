@@ -47,14 +47,14 @@ function wholeNumber(value, fallback, max) {
 }
 
 // Midterm accounts use an email, so "student1" means student1@cui.edu.pk
-router.post('/auth/login', (req, res) => {
+router.post('/auth/login', async (req, res) => {
   const { username, password } = req.body || {};
   if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
     return res.status(422).json({ error: 'username and password are required' });
   }
   const name = username.trim().toLowerCase();
   const email = name.includes('@') ? name : `${name}@cui.edu.pk`;
-  const row = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  const row = await db.get('SELECT * FROM users WHERE email = ?', email);
   if (!row || !bcrypt.compareSync(password, row.password_hash)) {
     return res.status(401).json({ error: 'Wrong username or password' });
   }
@@ -62,15 +62,13 @@ router.post('/auth/login', (req, res) => {
   res.json({ accessToken: signToken(user), user: { id: String(user.id), username: name, name: user.name, role: user.role } });
 });
 
-router.get('/resources', (req, res) => {
+router.get('/resources', async (req, res) => {
   const page = wholeNumber(req.query.page, 1, 100_000);
   const limit = wholeNumber(req.query.limit, 6, 100);
   if (!page || !limit) return res.status(422).json({ error: 'page and limit must be whole numbers (limit up to 100)' });
   const q = String(req.query.q || '').trim().toLowerCase();
 
-  const found = db
-    .prepare(`${SLOT_SELECT} WHERE s.start_time > ? ORDER BY s.start_time, s.id`)
-    .all(now())
+  const found = (await db.all(`${SLOT_SELECT} WHERE s.start_time > ? ORDER BY s.start_time, s.id`, now()))
     .map((r) => toResource(toSlot(r)))
     .filter((s) => [s.clinician, s.department, s.room].some((v) => v.toLowerCase().includes(q)));
   res.json({
@@ -79,47 +77,45 @@ router.get('/resources', (req, res) => {
   });
 });
 
-router.get('/resources/:id', (req, res) => {
-  const slot = findSlot(req.params.id);
+router.get('/resources/:id', async (req, res) => {
+  const slot = await findSlot(req.params.id);
   if (!slot) return res.status(404).json({ error: 'Clinic slot not found' });
   res.json({ data: toResource(slot) });
 });
 
-router.post('/bookings', authenticate, authorize('student'), (req, res) => {
+router.post('/bookings', authenticate, authorize('student'), async (req, res) => {
   const slotId = Number(req.body?.resourceId);
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
-  if (!Number.isInteger(slotId) || !findSlot(slotId)) return res.status(422).json({ error: 'Choose a valid clinic slot' });
+  if (!Number.isInteger(slotId) || !(await findSlot(slotId))) return res.status(422).json({ error: 'Choose a valid clinic slot' });
   if (reason.length < 5 || reason.length > 200) {
     return res.status(422).json({ error: 'Reason must be 5 to 200 characters' });
   }
-  const { status, error, appointment } = bookSlot(req.user.id, slotId, reason);
+  const { status, error, appointment } = await bookSlot(req.user.id, slotId, reason);
   if (error) return res.status(status).json({ error });
   req.log.info({ bookingId: appointment.id, slotId }, 'appointment created');
   res.status(status).json({ data: toBooking(appointment) });
 });
 
-router.get('/bookings/mine', authenticate, authorize('student'), (req, res) => {
-  const rows = db
-    .prepare(`${APPOINTMENT_SELECT} WHERE a.student_id = ? ORDER BY a.created_at DESC, a.id DESC`)
-    .all(req.user.id);
+router.get('/bookings/mine', authenticate, authorize('student'), async (req, res) => {
+  const rows = await db.all(`${APPOINTMENT_SELECT} WHERE a.student_id = ? ORDER BY a.created_at DESC, a.id DESC`, req.user.id);
   res.json({ data: rows.map((r) => toBooking(toAppointment(r))) });
 });
 
 // Not in the paper's table: the staff desk needs a list before it can change a status.
 // The midterm already had this as GET /api/appointments for staff.
-router.get('/bookings', authenticate, authorize('staff'), (req, res) => {
-  const rows = db.prepare(`${APPOINTMENT_SELECT} ORDER BY a.created_at DESC, a.id DESC`).all().map(toAppointment);
+router.get('/bookings', authenticate, authorize('staff'), async (req, res) => {
+  const rows = (await db.all(`${APPOINTMENT_SELECT} ORDER BY a.created_at DESC, a.id DESC`)).map(toAppointment);
   res.json({ data: rows.map((a) => ({ ...toBooking(a), student: a.studentName })) });
 });
 
-router.patch('/bookings/:id/status', authenticate, authorize('staff'), (req, res) => {
+router.patch('/bookings/:id/status', authenticate, authorize('staff'), async (req, res) => {
   const target = req.body?.status;
   if (!Object.keys(NEXT_STATUS).includes(target)) {
     return res.status(422).json({ error: 'status must be pending, confirmed, completed or cancelled' });
   }
-  const appt = findAppointment(req.params.id);
+  const appt = await findAppointment(req.params.id);
   if (!appt) return res.status(404).json({ error: 'Appointment not found' });
-  const { status, error, appointment } = changeStatus(appt, target);
+  const { status, error, appointment } = await changeStatus(appt, target);
   if (error) return res.status(status).json({ error });
   req.log.info({ bookingId: appointment.id, status: target }, 'appointment status changed');
   res.json({ data: toBooking(appointment) });
