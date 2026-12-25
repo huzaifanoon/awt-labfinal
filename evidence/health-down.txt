@@ -1,0 +1,13 @@
+# This instance runs on port 3001 with API_BASE_URL pointing to a port where no API is running.
+$ curl -i http://localhost:3001/api/health
+HTTP/1.1 503 Service Unavailable
+x-correlation-id: b89383b8-9339-4537-97c9-dd280fe24d00
+vary: rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch
+cache-control: no-store
+content-type: application/json
+Date: Fri, 25 Dec 2026 10:50:55 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+Transfer-Encoding: chunked
+
+{"status":"unhealthy","uptime":4.389802,"timestamp":"2026-12-25T10:50:55.821Z","dependencies":{"api":"down"}}

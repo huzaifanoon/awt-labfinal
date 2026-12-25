@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Overpass Variable", "Segoe UI", sans-serif;
+  --color-ink: #17324d;
+  --color-ink-soft: #4a6075;
+  --color-floor: #eef1f3;
+  --color-line: #ccd5dc;
+  --color-sign: #f2b233;
+  --color-open: #1c6b43;
+  --color-alert: #a92c1c;
+}
+
+@layer base {
+  body {
+    background: var(--color-floor);
+    color: var(--color-ink);
+  }
+  h1,
+  h2 {
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-sign);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--color-ink);
+  }
+}
+
+@layer components {
+  .shell {
+    @apply mx-auto w-full max-w-6xl px-4 sm:px-6;
+  }
+  .btn {
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center rounded-sm bg-ink px-5 pt-0.5 font-bold text-white hover:bg-[#0f2438] disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .btn-outline {
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center rounded-sm border-2 border-ink px-5 pt-0.5 font-bold hover:bg-ink hover:text-white disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .field {
+    @apply min-h-11 w-full rounded-sm border border-[#7d8f9e] bg-white px-3 py-2;
+  }
+  .alert {
+    @apply border-l-4 border-alert bg-[#fbeae7] px-4 py-3 text-[#7c1f13];
+  }
+}
